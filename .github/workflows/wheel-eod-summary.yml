@@ -1,0 +1,33 @@
+name: Wheel Strategy — EOD Summary
+
+on:
+  schedule:
+    # 4:00 PM ET = 20:00 UTC, Mon-Fri
+    - cron: '0 20 * * 1-5'
+  workflow_dispatch:
+
+jobs:
+  eod-summary:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install requests
+
+      - name: Restore wheel state
+        uses: actions/cache@v4
+        with:
+          path: wheel_state.json
+          key: wheel-state-
+          restore-keys: wheel-state-
+
+      - name: Run EOD summary
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_PAPER_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_PAPER_SECRET_KEY }}
+        run: python wheel_strategy.py summary

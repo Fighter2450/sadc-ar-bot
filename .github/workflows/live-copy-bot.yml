@@ -1,0 +1,35 @@
+name: Live Capitol Trades Copy Bot
+
+on:
+  schedule:
+    # 9:30 AM ET = 13:30 UTC, Mon-Fri
+    - cron: '30 13 * * 1-5'
+  workflow_dispatch:  # allow manual run
+
+jobs:
+  run-bot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          cd pedantic-tharp
+          pip install -r requirements.txt
+
+      - name: Run live copy bot
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_LIVE_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_LIVE_SECRET_KEY }}
+          ALPACA_BASE_URL: https://api.alpaca.markets
+          POLITICIAN_ID: G000583
+          POLITICIAN_NAME: Josh Gottheimer
+          POSITION_SIZE_PCT: "0.03"
+          MAX_POSITION_SIZE_PCT: "0.05"
+        run: |
+          cd pedantic-tharp
+          python main_live.py
