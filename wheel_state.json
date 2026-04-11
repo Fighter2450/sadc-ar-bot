@@ -1,0 +1,14 @@
+{
+  "positions": {
+    "NVDA": {
+      "stage": "idle",
+      "current_contract": null,
+      "current_order_id": null,
+      "sell_premium": 0.0,
+      "premium_collected": 0.0,
+      "cost_basis": null,
+      "cycles": 0,
+      "history": []
+    }
+  }
+}
