@@ -1,0 +1,41 @@
+name: Monday — Capitol Trades Stock Picker
+
+on:
+  schedule:
+    # 9:35 AM ET = 13:35 UTC, Mondays only
+    - cron: '35 13 * * 1'
+  workflow_dispatch:
+
+jobs:
+  capitol-pick:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install requests beautifulsoup4 lxml python-dotenv
+
+      - name: Restore wheel state
+        uses: actions/cache@v4
+        with:
+          path: wheel_state.json
+          key: wheel-state-${{ github.run_id }}
+          restore-keys: wheel-state-
+
+      - name: Run Capitol Trades picker
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_PAPER_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_PAPER_SECRET_KEY }}
+        run: python capitol_pick.py
+
+      - name: Save wheel state
+        uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: wheel_state.json
+          key: wheel-state-${{ github.run_id }}

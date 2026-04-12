@@ -1,0 +1,35 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "TSLA Trailing Stop",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["tsla_strategy.py", "check"],
+      "port": 0
+    },
+    {
+      "name": "Wheel Strategy — 15min Check",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["wheel_strategy.py", "check"],
+      "port": 0
+    },
+    {
+      "name": "Wheel Strategy — EOD Summary",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["wheel_strategy.py", "summary"],
+      "port": 0
+    },
+    {
+      "name": "Capitol Trades Picker",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["capitol_pick.py"],
+      "port": 0
+    },
+    {
+      "name": "Live Copy Bot",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["pedantic-tharp/main_live.py"],
+      "port": 0
+    }
+  ]
+}

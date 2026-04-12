@@ -17,8 +17,8 @@ import requests
 from datetime import datetime
 
 # ── Credentials ──────────────────────────────────────────────────────────────
-API_KEY    = "PKOJBFBMA27BICHZOKR2TGV4M5"
-SECRET_KEY = "FhHVTgGeqdJTszTtP8Ph1mwTmLLf849FwZoZ9vyFjtwH"
+API_KEY    = os.environ.get("ALPACA_API_KEY",    "PKOJBFBMA27BICHZOKR2TGV4M5")
+SECRET_KEY = os.environ.get("ALPACA_SECRET_KEY", "FhHVTgGeqdJTszTtP8Ph1mwTmLLf849FwZoZ9vyFjtwH")
 BASE_URL   = "https://paper-api.alpaca.markets/v2"
 DATA_URL   = "https://data.alpaca.markets/v2"
 
