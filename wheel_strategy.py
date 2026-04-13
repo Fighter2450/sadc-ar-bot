@@ -34,7 +34,7 @@ import requests
 # ── Credentials ───────────────────────────────────────────────────────────────
 API_KEY    = os.environ.get("ALPACA_API_KEY",    "PKOJBFBMA27BICHZOKR2TGV4M5")
 SECRET_KEY = os.environ.get("ALPACA_SECRET_KEY", "FhHVTgGeqdJTszTtP8Ph1mwTmLLf849FwZoZ9vyFjtwH")
-BASE_URL   = "https://paper-api.alpaca.markets/v2"
+BASE_URL   = os.environ.get("ALPACA_BASE_URL", "https://paper-api.alpaca.markets") + "/v2"
 DATA_URL   = "https://data.alpaca.markets/v2"
 
 HEADERS = {
@@ -262,8 +262,32 @@ def check_symbol(symbol: str, pos_state: dict) -> dict:
     return pos_state
 
 
+def has_earnings_soon(symbol: str, window_days: int = 28) -> bool:
+    """Returns True if earnings fall within the next contract window."""
+    try:
+        import yfinance as yf
+        from datetime import datetime
+        cal = yf.Ticker(symbol).calendar
+        if cal is None or cal.empty:
+            return False
+        if "Earnings Date" in cal.index:
+            today = datetime.today()
+            cutoff = today + timedelta(days=window_days)
+            for val in cal.loc["Earnings Date"]:
+                if isinstance(val, datetime) and today <= val <= cutoff:
+                    return True
+        return False
+    except Exception:
+        return False
+
+
 def start_put_stage(symbol: str, pos_state: dict) -> dict:
     """Find and sell a cash-secured put."""
+    # Earnings check — never sell into an earnings event
+    if has_earnings_soon(symbol):
+        log.warning("%s: Earnings within 28 days — skipping put sale to avoid binary risk.", symbol)
+        return pos_state
+
     acct = get_account()
     cash = float(acct["cash"])
     stock_price = get_latest_price(symbol)
@@ -361,11 +385,15 @@ def check_call_stage(symbol: str, pos_state: dict) -> dict:
     # Check if we still own shares
     stock_pos = get_stock_position(symbol)
 
-    # No call sold yet — sell one now
+    # No call sold yet — sell one now (after earnings check)
     if not contract_symbol:
         if not stock_pos:
             log.warning("%s: In call stage but no stock position found. Resetting.", symbol)
             pos_state["stage"] = "idle"
+            return pos_state
+
+        if has_earnings_soon(symbol):
+            log.warning("%s: Earnings within 28 days — holding shares, skipping call sale.", symbol)
             return pos_state
 
         contract = find_call_contract(symbol, cost_basis)

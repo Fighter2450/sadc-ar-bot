@@ -47,7 +47,7 @@ logging.basicConfig(
 logger = logging.getLogger("live_copy_bot")
 
 # Hard safety cap — never spend more than this per trade on live account
-MAX_TRADE_DOLLARS = 75.0
+MAX_TRADE_DOLLARS = 300.0
 
 POLITICIANS = [
     ("G000583", "Josh Gottheimer"),
