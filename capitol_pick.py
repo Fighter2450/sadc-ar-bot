@@ -200,12 +200,15 @@ def score_stock(symbol: str, politician_buys: int):
     """
     Runs all 6 filters. Returns score dict or None if a hard filter fails.
 
-    Score breakdown (max 100):
-      Politician buys  : up to 30 pts (10 per politician, capped)
-      IV               : up to 30 pts
+    Score breakdown (max 110):
+      IV               : up to 40 pts  <- HIGHEST WEIGHT (more IV = more premium)
+      Politician buys  : up to 25 pts
       RSI sweet spot   : up to 20 pts
-      Sector momentum  : 10 pts
+      Sector momentum  : 15 pts
       Above 50-day MA  : 10 pts (also a hard filter)
+
+    IV is weighted highest because it directly determines how much premium we collect.
+    A high-IV stock with fewer politician buys beats a low-IV stock with more buys.
     """
     log.info("  Scoring %s...", symbol)
 
@@ -237,16 +240,25 @@ def score_stock(symbol: str, politician_buys: int):
     score = 0
     notes = []
 
-    # Politician buys (up to 30 pts)
-    buy_pts = min(politician_buys * 10, 30)
-    score += buy_pts
-    notes.append(f"buys={politician_buys}(+{buy_pts})")
-
-    # IV score (up to 30 pts)
+    # IV score (up to 40 pts) — HIGHEST WEIGHT, directly drives premium income
     iv = get_implied_volatility(symbol, price)
-    iv_pts = 30 if iv >= 0.60 else 20 if iv >= 0.40 else 10 if iv >= 0.20 else 0
+    if iv >= 0.80:
+        iv_pts = 40   # extreme IV — massive premiums
+    elif iv >= 0.60:
+        iv_pts = 35   # very high IV
+    elif iv >= 0.40:
+        iv_pts = 25   # high IV
+    elif iv >= 0.20:
+        iv_pts = 10   # moderate IV
+    else:
+        iv_pts = 0    # low IV — skip if possible
     score += iv_pts
     notes.append(f"IV={iv:.0%}(+{iv_pts})")
+
+    # Politician buys (up to 25 pts)
+    buy_pts = min(politician_buys * 8, 25)
+    score += buy_pts
+    notes.append(f"buys={politician_buys}(+{buy_pts})")
 
     # RSI score (up to 20 pts)
     rsi = calc_rsi(closes)
@@ -255,11 +267,11 @@ def score_stock(symbol: str, politician_buys: int):
         score += rsi_pts
         notes.append(f"RSI={rsi:.1f}(+{rsi_pts})")
 
-    # Sector momentum (10 pts)
+    # Sector momentum (15 pts)
     sector = get_sector(symbol)
     if sector_has_momentum(sector):
-        score += 10
-        notes.append(f"sector={sector or 'unknown'}(+10)")
+        score += 15
+        notes.append(f"sector={sector or 'unknown'}(+15)")
     else:
         notes.append(f"sector={sector} weak(+0)")
 
