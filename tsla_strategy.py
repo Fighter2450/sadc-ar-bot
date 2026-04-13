@@ -12,6 +12,7 @@ Rules:
 """
 
 import os
+import sys
 import time
 import requests
 from datetime import datetime
@@ -19,7 +20,7 @@ from datetime import datetime
 # ── Credentials ──────────────────────────────────────────────────────────────
 API_KEY    = os.environ.get("ALPACA_API_KEY",    "PKOJBFBMA27BICHZOKR2TGV4M5")
 SECRET_KEY = os.environ.get("ALPACA_SECRET_KEY", "FhHVTgGeqdJTszTtP8Ph1mwTmLLf849FwZoZ9vyFjtwH")
-BASE_URL   = "https://paper-api.alpaca.markets/v2"
+BASE_URL   = os.environ.get("ALPACA_BASE_URL", "https://paper-api.alpaca.markets") + "/v2"
 DATA_URL   = "https://data.alpaca.markets/v2"
 
 HEADERS = {
@@ -175,11 +176,31 @@ def run_strategy(purchase_price: float):
 
 
 if __name__ == "__main__":
-    # Step 1: wait for the initial buy order to fill
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "run"
+
+    # "check" mode: one-shot used by GitHub Actions / scheduled tasks
+    if cmd == "check":
+        pos = get_position()
+        if pos is None:
+            # No position yet — try to buy 10 shares
+            log("No TSLA position found. Placing initial buy order...")
+            order = place_order(10, "buy")
+            fill_price = wait_for_fill(order["id"], max_wait=60)
+            if fill_price is None:
+                fill_price = get_latest_price()
+            log(f"Purchase price set to ${fill_price:.2f}")
+            run_strategy(fill_price)
+        else:
+            # Already have a position — resume strategy from avg entry price
+            fill_price = float(pos.get("avg_entry_price", get_latest_price()))
+            log(f"Resuming strategy | avg entry=${fill_price:.2f} | qty={pos['qty']}")
+            run_strategy(fill_price)
+        sys.exit(0)
+
+    # Default "run" mode: wait for the paper account's initial order
     fill_price = wait_for_fill(INITIAL_ORDER_ID)
     if fill_price is None:
         fill_price = get_latest_price()
         log(f"Using current market price as purchase price: ${fill_price:.2f}")
 
-    # Step 2: run strategy
     run_strategy(fill_price)

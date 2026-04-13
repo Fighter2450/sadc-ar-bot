@@ -29,8 +29,9 @@ jobs:
 
       - name: Run Capitol Trades picker
         env:
-          ALPACA_API_KEY: ${{ secrets.ALPACA_PAPER_API_KEY }}
-          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_PAPER_SECRET_KEY }}
+          ALPACA_API_KEY: ${{ secrets.ALPACA_LIVE_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_LIVE_SECRET_KEY }}
+          ALPACA_BASE_URL: https://api.alpaca.markets
         run: python capitol_pick.py
 
       - name: Save wheel state
