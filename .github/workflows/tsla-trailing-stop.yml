@@ -1,9 +1,9 @@
 name: TSLA Trailing Stop — Daily Check
 
 on:
-  schedule:
-    # 9:35 AM ET = 13:35 UTC, Mon-Fri
-    - cron: '35 13 * * 1-5'
+  # Disabled until TSLA passes Capitol Trades scoring filters
+  # schedule:
+  #   - cron: '35 13 * * 1-5'
   workflow_dispatch:
 
 jobs:
