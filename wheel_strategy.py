@@ -48,6 +48,9 @@ HEADERS = {
 STATE_FILE = os.path.join(os.path.dirname(__file__), "wheel_state.json")
 LOG_FILE   = os.path.join(os.path.dirname(__file__), "wheel.log")
 
+# ── Default symbols — always run wheel on these ───────────────────────────────
+DEFAULT_SYMBOLS = ["NVDA", "PLTR", "COIN", "MSTR"]
+
 # ── Strategy parameters ────────────────────────────────────────────────────────
 # Weekly cycles — prefer 7-day contracts, max 21 days
 MIN_DTE             = 5     # minimum days to expiration (weekly)
@@ -516,7 +519,14 @@ def cmd_check():
     if not is_market_hours():
         log.info("Market is closed — skipping check.")
         return
-    state   = load_state()
+    state = load_state()
+
+    # Auto-register any default symbols not yet in state
+    for sym in DEFAULT_SYMBOLS:
+        if sym not in state["positions"]:
+            log.info("Auto-registering default symbol: %s", sym)
+            get_position_state(state, sym)
+
     symbols = list(state["positions"].keys())
     if not symbols:
         log.info("No active wheel positions.")
