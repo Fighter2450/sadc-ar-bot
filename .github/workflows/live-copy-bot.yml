@@ -33,6 +33,9 @@ jobs:
           POLITICIAN_NAME: Josh Gottheimer
           POSITION_SIZE_PCT: "0.03"
           MAX_POSITION_SIZE_PCT: "0.05"
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+          ALERT_PASSWORD: ${{ secrets.ALERT_PASSWORD }}
+          ALERT_TO: ${{ secrets.ALERT_TO }}
         run: |
           cd pedantic-tharp
           python main_live.py

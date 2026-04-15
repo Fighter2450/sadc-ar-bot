@@ -32,6 +32,7 @@ import sys
 import logging
 from datetime import datetime, date, timedelta
 import requests
+from notify import send_alert
 
 # ── Credentials ───────────────────────────────────────────────────────────────
 API_KEY    = os.environ.get("ALPACA_API_KEY",    "PKOJBFBMA27BICHZOKR2TGV4M5")
@@ -49,7 +50,7 @@ STATE_FILE = os.path.join(os.path.dirname(__file__), "wheel_state.json")
 LOG_FILE   = os.path.join(os.path.dirname(__file__), "wheel.log")
 
 # ── Default symbols — always run wheel on these ───────────────────────────────
-DEFAULT_SYMBOLS = ["NVDA", "PLTR", "COIN", "MSTR"]
+DEFAULT_SYMBOLS = ["NVDA", "PLTR", "COIN", "MSTR", "SOFI", "HOOD", "RIOT", "MARA"]
 
 # ── Strategy parameters ────────────────────────────────────────────────────────
 # Weekly cycles — prefer 7-day contracts, max 21 days
@@ -62,7 +63,8 @@ OTM_PUT_PCT_LOW_IV  = 0.05  # 5% OTM when IV < 30% (stay closer for premium)
 OTM_PUT_PCT_HIGH_IV = 0.10  # 10% OTM when IV >= 30% (more cushion, still great premium)
 OTM_CALL_PCT        = 0.10  # calls always ~10% above cost basis
 
-EARLY_CLOSE_PCT     = 0.50  # close at 50% profit
+EARLY_CLOSE_PCT      = 0.50  # close at 50% profit
+STOP_LOSS_MULTIPLIER = 2.5   # Close put if worth 2.5x what we sold it for (cut losses)
 EARNINGS_WINDOW     = 21    # skip if earnings within 21 days (covers weekly + 3-week contracts)
 
 # Spread parameters — buy a put 5% below the sold put to cap downside
@@ -349,6 +351,14 @@ def start_put_stage(symbol: str, pos_state: dict) -> dict:
                 log.info("%s: STRANGLE call sold %s | premium $%.2f | total collected $%.2f",
                          symbol, call_contract["symbol"], call_premium, pos_state["premium_collected"])
 
+    # Alert
+    total_prem = pos_state.get("premium_collected", 0)
+    send_alert(
+        f"Put Sold: {symbol}",
+        f"Sold {put_contract['symbol']}\nStrike: ${put_strike:.0f}  Exp: {put_contract['expiration_date']}\n"
+        f"Premium: ${premium:.2f}  Total collected: ${total_prem:.2f}"
+    )
+
     return pos_state
 
 
@@ -375,6 +385,11 @@ def check_put_stage(symbol: str, pos_state: dict) -> dict:
         pos_state.update({"stage": "call", "cost_basis": cost,
                           "cycles": pos_state.get("cycles", 0) + 1})
         pos_state["history"].append({"event": "assigned", "contract": contract_symbol, "date": str(date.today())})
+        send_alert(
+            f"Assigned: {symbol}",
+            f"Put was assigned — now own {qty:.0f} shares of {symbol} @ ${cost:.2f}\n"
+            f"Next step: selling covered calls to earn premium back."
+        )
         return pos_state
 
     # Check strangle call at 50% profit
@@ -392,33 +407,70 @@ def check_put_stage(symbol: str, pos_state: dict) -> dict:
         if long_put:
             sell_to_close(long_put)
             pos_state["spread_long_put"] = None
+        total_prem = pos_state.get("premium_collected", 0)
         pos_state.update({"stage": "idle", "current_contract": None,
                           "strangle_call": None,
                           "cycles": pos_state.get("cycles", 0) + 1})
         pos_state["history"].append({"event": "expired_worthless", "contract": contract_symbol, "date": str(date.today())})
+        send_alert(
+            f"Premium Banked: {symbol}",
+            f"{contract_symbol} expired worthless — full premium kept!\n"
+            f"Total collected so far: ${total_prem:.2f}"
+        )
         return check_symbol(symbol, pos_state)
 
-    # Check 50% profit early close
+    # Check stop-loss and 50% profit early close
     if sell_premium > 0:
         current_price = get_option_quote(contract_symbol)
-        if current_price is not None and current_price <= sell_premium * (1 - EARLY_CLOSE_PCT):
-            profit = round((sell_premium - current_price) * 100, 2)
-            log.info("%s: 50%% profit on put — closing early ($%.2f profit)", symbol, profit)
-            buy_to_close(contract_symbol)
-            if long_put:
-                sell_to_close(long_put)
-                pos_state["spread_long_put"] = None
-            if strangle_call:
-                buy_to_close(strangle_call)
-                pos_state["strangle_call"] = None
-            pos_state.update({"stage": "idle", "current_contract": None})
-            pos_state["history"].append({"event": "closed_50pct", "contract": contract_symbol,
-                                          "profit": profit, "date": str(date.today())})
-            return check_symbol(symbol, pos_state)
-        elif current_price:
-            pct = (sell_premium - current_price) / sell_premium * 100
-            log.info("%s: Put %s | sold=$%.2f | now=$%.2f | profit=%.1f%% | exp=%s",
-                     symbol, contract_symbol, sell_premium, current_price, pct, exp_date)
+        if current_price is not None:
+            # Stop-loss: close if put is worth 2.5x what we sold it for
+            if current_price >= sell_premium * STOP_LOSS_MULTIPLIER:
+                loss = round((current_price - sell_premium) * 100, 2)
+                log.warning("%s: STOP-LOSS triggered — put worth %.1fx entry ($%.2f loss)",
+                            symbol, current_price / sell_premium, loss)
+                buy_to_close(contract_symbol)
+                if long_put:
+                    sell_to_close(long_put)
+                    pos_state["spread_long_put"] = None
+                if strangle_call:
+                    buy_to_close(strangle_call)
+                    pos_state["strangle_call"] = None
+                pos_state.update({"stage": "idle", "current_contract": None})
+                pos_state["history"].append({"event": "stop_loss", "contract": contract_symbol,
+                                              "loss": loss, "date": str(date.today())})
+                send_alert(
+                    f"STOP-LOSS: {symbol}",
+                    f"Closed {contract_symbol} — stop-loss triggered\n"
+                    f"Sold @ ${sell_premium:.2f}, closed @ ${current_price:.2f}\n"
+                    f"Loss: ${loss:.2f}"
+                )
+                return check_symbol(symbol, pos_state)
+
+            # 50% profit early close
+            elif current_price <= sell_premium * (1 - EARLY_CLOSE_PCT):
+                profit = round((sell_premium - current_price) * 100, 2)
+                log.info("%s: 50%% profit on put — closing early ($%.2f profit)", symbol, profit)
+                buy_to_close(contract_symbol)
+                if long_put:
+                    sell_to_close(long_put)
+                    pos_state["spread_long_put"] = None
+                if strangle_call:
+                    buy_to_close(strangle_call)
+                    pos_state["strangle_call"] = None
+                pos_state.update({"stage": "idle", "current_contract": None})
+                pos_state["history"].append({"event": "closed_50pct", "contract": contract_symbol,
+                                              "profit": profit, "date": str(date.today())})
+                send_alert(
+                    f"Profit Locked: {symbol}",
+                    f"Closed {contract_symbol} at 50%% profit\n"
+                    f"Profit: ${profit:.2f}"
+                )
+                return check_symbol(symbol, pos_state)
+
+            else:
+                pct = (sell_premium - current_price) / sell_premium * 100
+                log.info("%s: Put %s | sold=$%.2f | now=$%.2f | profit=%.1f%% | exp=%s",
+                         symbol, contract_symbol, sell_premium, current_price, pct, exp_date)
 
     return pos_state
 
