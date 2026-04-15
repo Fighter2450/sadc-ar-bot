@@ -114,6 +114,9 @@ def api_get(path: str, params: dict = None):
 
 def api_post(path: str, body: dict):
     r = requests.post(f"{BASE_URL}{path}", headers=HEADERS, json=body)
+    if not r.ok:
+        log.error("API POST %s failed: %s — body: %s — response: %s",
+                  path, r.status_code, body, r.text[:500])
     r.raise_for_status()
     return r.json()
 
