@@ -1,1 +1,7 @@
-.env
+*.log
+*.env
+.env.live
+__pycache__/
+*.pyc
+wheel_state.json
+live_state.json
