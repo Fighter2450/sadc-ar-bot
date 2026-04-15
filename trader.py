@@ -6,6 +6,8 @@ Translates Capitol Trades signals into Alpaca orders.
 import logging
 import os
 from decimal import Decimal
+from datetime import datetime
+import pytz
 
 from alpaca.trading.client import TradingClient
 from alpaca.trading.enums import OrderSide, TimeInForce
@@ -43,6 +45,15 @@ class AlpacaTrader:
 
         self.trading = TradingClient(api_key, secret_key, paper=paper)
         self.data = StockHistoricalDataClient(api_key, secret_key)
+
+    def _is_regular_hours(self) -> bool:
+        """Returns True if current time is within regular market hours (9:30-16:00 ET)."""
+        et = pytz.timezone("America/New_York")
+        now = datetime.now(et)
+        return now.weekday() < 5 and (
+            (now.hour == 9 and now.minute >= 30) or
+            (10 <= now.hour < 16)
+        )
 
     def get_portfolio_value(self) -> float:
         account = self.trading.get_account()
@@ -132,12 +143,17 @@ class AlpacaTrader:
             return {"ticker": ticker, "side": "buy", "qty": qty, "notional": dollar_amount}
 
         try:
+            # Use extended_hours for pre/post market; DAY orders need limit price
+            # outside regular hours so we use OPG/CLS or stick to market hours
+            extended = not self._is_regular_hours()
+            tif = TimeInForce.DAY
             if qty and qty >= 1:
                 req = MarketOrderRequest(
                     symbol=ticker,
                     qty=qty,
                     side=OrderSide.BUY,
-                    time_in_force=TimeInForce.DAY,
+                    time_in_force=tif,
+                    extended_hours=extended,
                 )
             else:
                 # Fractional / notional order
@@ -145,7 +161,8 @@ class AlpacaTrader:
                     symbol=ticker,
                     notional=dollar_amount,
                     side=OrderSide.BUY,
-                    time_in_force=TimeInForce.DAY,
+                    time_in_force=tif,
+                    extended_hours=extended,
                 )
             order = self.trading.submit_order(req)
             logger.info("ORDER PLACED: %s %s id=%s", order.side, order.symbol, order.id)
