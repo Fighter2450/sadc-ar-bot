@@ -300,18 +300,22 @@ def start_put_stage(symbol: str, pos_state: dict) -> dict:
         log.warning("%s: Insufficient cash ($%.2f), need $%.2f", symbol, cash, required_cash)
         return pos_state
 
-    # Sell the short put
+    # Buy the long put FIRST so Alpaca recognizes the spread and allows the short put
+    long_cost = 0.0
+    if USE_SPREADS and long_put_contract:
+        long_order  = buy_contract(long_put_contract["symbol"])
+        long_fill   = float(long_order.get("filled_avg_price") or 0)
+        long_cost   = round(long_fill * 100, 2)
+        pos_state["spread_long_put"] = long_put_contract["symbol"]
+        log.info("%s: Bought long put leg %s @ $%.2f", symbol, long_put_contract["symbol"], long_fill)
+
+    # Now sell the short put (Alpaca sees it as hedged by the long put)
     put_order   = sell_contract(put_contract["symbol"])
     fill_price  = float(put_order.get("filled_avg_price") or 0)
     premium     = round(fill_price * 100, 2)
 
-    # Buy the long put (spread leg)
     if USE_SPREADS and long_put_contract:
-        long_order      = buy_contract(long_put_contract["symbol"])
-        long_fill       = float(long_order.get("filled_avg_price") or 0)
-        long_cost       = round(long_fill * 100, 2)
-        net_premium     = round(premium - long_cost, 2)
-        pos_state["spread_long_put"] = long_put_contract["symbol"]
+        net_premium = round(premium - long_cost, 2)
         log.info("%s: Spread net premium: $%.2f (sold $%.2f, bought $%.2f)", symbol, net_premium, premium, long_cost)
         premium = net_premium
 
