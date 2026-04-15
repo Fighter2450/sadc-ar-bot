@@ -2,7 +2,9 @@ name: Live Capitol Trades Copy Bot
 
 on:
   schedule:
-    # 9:30 AM ET = 13:30 UTC, Mon-Fri
+    # 8:30 AM ET pre-market = 12:30 UTC, Mon-Fri
+    - cron: '30 12 * * 1-5'
+    # 9:30 AM ET market open = 13:30 UTC, Mon-Fri
     - cron: '30 13 * * 1-5'
   workflow_dispatch:  # allow manual run
 
