@@ -2,14 +2,14 @@ name: Wheel Strategy — 15 Min Check
 
 on:
   schedule:
-    # Every 15 min from 9:35-15:45 ET (13:35-19:45 UTC), Mon-Fri
+    # Every 15 min from 9:35-3:50 PM ET (13:35-19:50 UTC), Mon-Fri
     - cron: '35,50 13 * * 1-5'
     - cron: '5,20,35,50 14 * * 1-5'
     - cron: '5,20,35,50 15 * * 1-5'
     - cron: '5,20,35,50 16 * * 1-5'
     - cron: '5,20,35,50 17 * * 1-5'
     - cron: '5,20,35,50 18 * * 1-5'
-    - cron: '5,20 19 * * 1-5'
+    - cron: '5,20,35,50 19 * * 1-5'
   workflow_dispatch:
 
 jobs:
