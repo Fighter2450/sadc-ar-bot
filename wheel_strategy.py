@@ -139,6 +139,19 @@ def get_stock_position(symbol: str):
     except Exception:
         return None
 
+def has_open_options(symbol: str) -> bool:
+    """Check Alpaca positions directly — returns True if any open option for this symbol exists."""
+    try:
+        positions = api_get("/positions")
+        for p in positions:
+            sym = p.get("symbol", "")
+            # Option symbols start with the underlying ticker (e.g. NVDA for NVDA250117...)
+            if sym.startswith(symbol) and len(sym) > len(symbol) and p.get("asset_class") == "us_option":
+                return True
+    except Exception:
+        pass
+    return False
+
 def get_option_quote(contract_symbol: str):
     try:
         r = requests.get(f"{DATA_URL}/options/snapshots/{contract_symbol}", headers=HEADERS)
@@ -258,6 +271,10 @@ def check_symbol(symbol: str, pos_state: dict) -> dict:
     stage = pos_state.get("stage", "idle")
     log.info("-- %s | stage=%s --", symbol, stage)
     if stage == "idle":
+        # Safety check: verify no open options exist in Alpaca before opening new ones
+        if has_open_options(symbol):
+            log.warning("%s: State says idle but open options found in Alpaca — skipping to avoid duplicates.", symbol)
+            return pos_state
         return start_put_stage(symbol, pos_state)
     if stage == "put":
         return check_put_stage(symbol, pos_state)
