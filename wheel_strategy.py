@@ -75,6 +75,10 @@ SPREAD_WIDTH_PCT    = 0.05  # buy put 5% below sold put strike
 USE_STRANGLES       = True  # sell covered call at same time as cash-secured put
 STRANGLE_CALL_PCT   = 0.10  # call strike 10% above current price for strangle
 
+# Capital safety limits
+MAX_CAPITAL_DEPLOY_PCT = 0.50  # Never deploy more than 50% of cash in open option positions
+MAX_OPEN_SPREADS       = 8     # Max total open spread positions at once (1 per stock max)
+
 # ── Logging ───────────────────────────────────────────────────────────────────
 logging.basicConfig(
     level=logging.INFO,
@@ -292,6 +296,26 @@ def start_put_stage(symbol: str, pos_state: dict) -> dict:
     acct        = get_account()
     cash        = float(acct["cash"])
     stock_price = get_latest_price(symbol)
+
+    # Capital safety check — don't deploy more than MAX_CAPITAL_DEPLOY_PCT of cash
+    try:
+        all_positions = api_get("/positions")
+        open_options = [p for p in all_positions if p.get("asset_class") == "us_option"]
+        open_spread_count = len(set(
+            p["symbol"][:4] if len(p["symbol"]) > 6 else p["symbol"]
+            for p in open_options
+        ))
+        if open_spread_count >= MAX_OPEN_SPREADS:
+            log.info("%s: Max open spreads (%d) reached — skipping.", symbol, MAX_OPEN_SPREADS)
+            return pos_state
+        total_option_value = sum(abs(float(p.get("market_value", 0))) for p in open_options)
+        if total_option_value > cash * MAX_CAPITAL_DEPLOY_PCT:
+            log.info("%s: Capital limit reached — $%.0f deployed vs $%.0f limit (%.0f%% of $%.0f cash)",
+                     symbol, total_option_value, cash * MAX_CAPITAL_DEPLOY_PCT,
+                     MAX_CAPITAL_DEPLOY_PCT * 100, cash)
+            return pos_state
+    except Exception as e:
+        log.warning("%s: Capital check failed (non-critical): %s", symbol, e)
 
     # IV-adjusted OTM %
     iv = get_implied_volatility(symbol, stock_price)
