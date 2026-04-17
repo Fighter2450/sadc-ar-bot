@@ -242,21 +242,47 @@ def run():
     # ── Send ntfy summary ─────────────────────────────────────────────────────
     sign = "+" if daily_pl >= 0 else ""
     status = "Good day" if daily_pl >= 0 else "Rough day"
+
+    # Per-stock breakdown
+    stock_lines = []
+    for stock, opts in sorted(options_by_stock.items()):
+        shorts = [o for o in opts if float(o.get("qty", 0)) < 0]
+        stock_pl = sum(float(o.get("unrealized_pl", 0)) for o in opts)
+        stock_sign = "+" if stock_pl >= 0 else ""
+        exp = ""
+        if shorts:
+            sym = shorts[0]["symbol"]
+            # Extract expiration from option symbol e.g. NVDA260422P... -> Apr 22
+            try:
+                date_part = sym[len(stock):len(stock)+6]
+                exp = f"exp {date_part[2:4]}/{date_part[4:6]}"
+            except Exception:
+                pass
+        stock_lines.append(f"  {stock:<6} {stock_sign}${stock_pl:,.2f}  {exp}")
+
     body_lines = [
-        f"{status}",
-        f"Portfolio: ${portfolio_value:,.2f}",
-        f"Daily P&L: {sign}${daily_pl:,.2f} ({sign}{daily_pl_pct:.2f}%)",
-        f"Options P&L: {'+' if total_option_pl>=0 else ''}${total_option_pl:,.2f}",
+        f"{status} — {date.today().strftime('%b %d')}",
+        f"",
+        f"Portfolio:  ${portfolio_value:,.2f}",
+        f"Cash:       ${cash:,.2f}",
+        f"Daily P&L:  {sign}${daily_pl:,.2f} ({sign}{daily_pl_pct:.2f}%)",
+        f"",
+        f"Open positions:",
+    ] + stock_lines + [
+        f"",
+        f"Total option P&L: {'+' if total_option_pl>=0 else ''}${total_option_pl:,.2f}",
         f"Orders today: {len(todays_orders)}",
     ]
     if issues_fixed:
-        body_lines.append(f"\nFixed: {len(issues_fixed)} issue(s)")
+        body_lines.append(f"")
+        body_lines.append(f"Auto-fixed {len(issues_fixed)} issue(s):")
         for f_item in issues_fixed[:3]:
             body_lines.append(f"  * {f_item}")
     if issues_manual:
-        body_lines.append(f"\nNeeds attention: {len(issues_manual)}")
+        body_lines.append(f"")
+        body_lines.append(f"Needs attention:")
         for m in issues_manual[:3]:
-            body_lines.append(f"  WARNING: {m}")
+            body_lines.append(f"  ! {m}")
 
     notify("EOD Report", "\n".join(body_lines))
     log.info("EOD report sent via ntfy")
