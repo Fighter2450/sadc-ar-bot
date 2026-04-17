@@ -1,0 +1,67 @@
+name: EOD Self-Diagnostic
+
+on:
+  schedule:
+    # 4:05 PM ET = 20:05 UTC, Mon-Fri
+    - cron: '5 20 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  eod-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install requests yfinance
+
+      - name: Restore wheel state
+        run: |
+          git fetch origin bot-state --depth=1 2>/dev/null && \
+            git show origin/bot-state:wheel_state.json > wheel_state.json 2>/dev/null && \
+            echo "State restored" || echo "No state found"
+
+      - name: Run EOD diagnostic
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_LIVE_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_LIVE_SECRET_KEY }}
+          ALPACA_BASE_URL: https://api.alpaca.markets
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+          ALERT_PASSWORD: ${{ secrets.ALERT_PASSWORD }}
+          ALERT_TO: ${{ secrets.ALERT_TO }}
+        run: python eod_check.py
+
+      - name: Save corrected wheel state
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ ! -f wheel_state.json ]; then exit 0; fi
+          CONTENT=$(base64 -w 0 wheel_state.json)
+          SHA=$(curl -s \
+            -H "Authorization: token $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github.v3+json" \
+            "https://api.github.com/repos/$REPO/contents/wheel_state.json?ref=bot-state" \
+            | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('sha',''))" 2>/dev/null || echo "")
+          if [ -n "$SHA" ]; then
+            BODY="{\"message\":\"eod: sync wheel state [skip ci]\",\"content\":\"$CONTENT\",\"branch\":\"bot-state\",\"sha\":\"$SHA\"}"
+          else
+            BODY="{\"message\":\"eod: init wheel state [skip ci]\",\"content\":\"$CONTENT\",\"branch\":\"bot-state\"}"
+          fi
+          curl -s -X PUT \
+            -H "Authorization: token $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github.v3+json" \
+            -H "Content-Type: application/json" \
+            "https://api.github.com/repos/$REPO/contents/wheel_state.json" \
+            -d "$BODY" > /dev/null
+          echo "State saved after EOD sync"
