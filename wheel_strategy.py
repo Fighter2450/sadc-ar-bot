@@ -72,7 +72,7 @@ USE_SPREADS         = True  # use bull put spreads instead of naked puts
 SPREAD_WIDTH_PCT    = 0.05  # buy put 5% below sold put strike
 
 # Strangle parameters — sell call + put simultaneously when stock is range-bound
-USE_STRANGLES       = True  # sell covered call at same time as cash-secured put
+USE_STRANGLES       = False  # disabled — adds complexity and capital usage
 STRANGLE_CALL_PCT   = 0.10  # call strike 10% above current price for strangle
 
 # Capital safety limits
@@ -144,16 +144,18 @@ def get_stock_position(symbol: str):
         return None
 
 def has_open_options(symbol: str) -> bool:
-    """Check Alpaca positions directly — returns True if any open option for this symbol exists."""
+    """Check Alpaca positions directly — returns True if any open option for this symbol exists.
+    Option symbols are always longer than the ticker (e.g. NVDA260422P00190000 vs NVDA)."""
     try:
         positions = api_get("/positions")
         for p in positions:
             sym = p.get("symbol", "")
-            # Option symbols start with the underlying ticker (e.g. NVDA for NVDA250117...)
-            if sym.startswith(symbol) and len(sym) > len(symbol) and p.get("asset_class") == "us_option":
+            # Option symbols start with ticker and are much longer (ticker + date + type + strike)
+            if sym.startswith(symbol) and len(sym) > len(symbol) + 6:
+                log.info("%s: Found open option %s — skipping new position.", symbol, sym)
                 return True
-    except Exception:
-        pass
+    except Exception as e:
+        log.warning("%s: has_open_options check failed: %s", symbol, e)
     return False
 
 def get_option_quote(contract_symbol: str):
@@ -300,15 +302,25 @@ def start_put_stage(symbol: str, pos_state: dict) -> dict:
     # Capital safety check — don't deploy more than MAX_CAPITAL_DEPLOY_PCT of cash
     try:
         all_positions = api_get("/positions")
-        open_options = [p for p in all_positions if p.get("asset_class") == "us_option"]
-        open_spread_count = len(set(
-            p["symbol"][:4] if len(p["symbol"]) > 6 else p["symbol"]
-            for p in open_options
-        ))
-        if open_spread_count >= MAX_OPEN_SPREADS:
+        # Any position whose symbol starts with ticker + 6+ extra chars is an option
+        open_options = [p for p in all_positions
+                        if p.get("symbol","").startswith(symbol)
+                        and len(p.get("symbol","")) > len(symbol) + 6]
+        if open_options:
+            log.warning("%s: Already have %d open option(s) — skipping to prevent duplicates.",
+                        symbol, len(open_options))
+            return pos_state
+
+        all_open_options = [p for p in all_positions
+                            if len(p.get("symbol","")) > 10]  # options have long symbols
+        unique_underlyings = len(set(
+            next((s for s in DEFAULT_SYMBOLS if p["symbol"].startswith(s)), None)
+            for p in all_open_options
+        ) - {None})
+        if unique_underlyings >= MAX_OPEN_SPREADS:
             log.info("%s: Max open spreads (%d) reached — skipping.", symbol, MAX_OPEN_SPREADS)
             return pos_state
-        total_option_value = sum(abs(float(p.get("market_value", 0))) for p in open_options)
+        total_option_value = sum(abs(float(p.get("market_value", 0))) for p in all_open_options)
         if total_option_value > cash * MAX_CAPITAL_DEPLOY_PCT:
             log.info("%s: Capital limit reached — $%.0f deployed vs $%.0f limit (%.0f%% of $%.0f cash)",
                      symbol, total_option_value, cash * MAX_CAPITAL_DEPLOY_PCT,
@@ -461,14 +473,28 @@ def check_put_stage(symbol: str, pos_state: dict) -> dict:
         return check_symbol(symbol, pos_state)
 
     # Check stop-loss and 50% profit early close
-    if sell_premium > 0:
-        current_price = get_option_quote(contract_symbol)
-        if current_price is not None:
+    current_price = get_option_quote(contract_symbol)
+    if current_price is not None:
+        # If sell_premium unknown (state was lost), infer from Alpaca position cost basis
+        effective_sell_premium = sell_premium
+        if effective_sell_premium == 0:
+            try:
+                pos_data = api_get(f"/positions/{contract_symbol}")
+                cost_basis_val = abs(float(pos_data.get("cost_basis", 0)))
+                qty_val = abs(float(pos_data.get("qty", 1)))
+                if cost_basis_val and qty_val:
+                    effective_sell_premium = round(cost_basis_val / qty_val / 100, 4)
+                    log.info("%s: Inferred sell_premium=%.4f from position cost basis",
+                             symbol, effective_sell_premium)
+            except Exception:
+                pass
+
+        if effective_sell_premium > 0:
             # Stop-loss: close if put is worth 2.5x what we sold it for
-            if current_price >= sell_premium * STOP_LOSS_MULTIPLIER:
-                loss = round((current_price - sell_premium) * 100, 2)
+            if current_price >= effective_sell_premium * STOP_LOSS_MULTIPLIER:
+                loss = round((current_price - effective_sell_premium) * 100, 2)
                 log.warning("%s: STOP-LOSS triggered — put worth %.1fx entry ($%.2f loss)",
-                            symbol, current_price / sell_premium, loss)
+                            symbol, current_price / effective_sell_premium, loss)
                 buy_to_close(contract_symbol)
                 if long_put:
                     sell_to_close(long_put)
@@ -482,14 +508,14 @@ def check_put_stage(symbol: str, pos_state: dict) -> dict:
                 send_alert(
                     f"STOP-LOSS: {symbol}",
                     f"Closed {contract_symbol} — stop-loss triggered\n"
-                    f"Sold @ ${sell_premium:.2f}, closed @ ${current_price:.2f}\n"
+                    f"Sold @ ${effective_sell_premium:.4f}, closed @ ${current_price:.4f}\n"
                     f"Loss: ${loss:.2f}"
                 )
                 return check_symbol(symbol, pos_state)
 
             # 50% profit early close
-            elif current_price <= sell_premium * (1 - EARLY_CLOSE_PCT):
-                profit = round((sell_premium - current_price) * 100, 2)
+            elif current_price <= effective_sell_premium * (1 - EARLY_CLOSE_PCT):
+                profit = round((effective_sell_premium - current_price) * 100, 2)
                 log.info("%s: 50%% profit on put — closing early ($%.2f profit)", symbol, profit)
                 buy_to_close(contract_symbol)
                 if long_put:
@@ -509,9 +535,9 @@ def check_put_stage(symbol: str, pos_state: dict) -> dict:
                 return check_symbol(symbol, pos_state)
 
             else:
-                pct = (sell_premium - current_price) / sell_premium * 100
-                log.info("%s: Put %s | sold=$%.2f | now=$%.2f | profit=%.1f%% | exp=%s",
-                         symbol, contract_symbol, sell_premium, current_price, pct, exp_date)
+                pct = (effective_sell_premium - current_price) / effective_sell_premium * 100
+                log.info("%s: Put %s | sold=$%.4f | now=$%.4f | profit=%.1f%% | exp=%s",
+                         symbol, contract_symbol, effective_sell_premium, current_price, pct, exp_date)
 
     return pos_state
 
