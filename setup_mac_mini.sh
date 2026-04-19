@@ -7,7 +7,7 @@
 #   1. Open Terminal (press Cmd+Space, type Terminal, hit Enter)
 #   2. Paste this and hit Enter:
 #
-#   curl -fsSL https://raw.githubusercontent.com/Fighter2450/Claude-trading/main/setup_mac_mini.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/Fighter2450/Claude-trading/claude/serene-ardinghelli/setup_mac_mini.sh | bash
 #
 # That's it. Everything installs automatically.
 # ============================================================
@@ -41,7 +41,7 @@ brew install python3 git
 echo "[3/7] Cloning trading bot repo..."
 INSTALL_DIR="$HOME/trading"
 if [ ! -d "$INSTALL_DIR" ]; then
-  git clone https://github.com/Fighter2450/Claude-trading.git "$INSTALL_DIR"
+  git clone -b claude/serene-ardinghelli https://github.com/Fighter2450/Claude-trading.git "$INSTALL_DIR"
 else
   echo "  Repo already exists — pulling latest..."
   cd "$INSTALL_DIR" && git pull
