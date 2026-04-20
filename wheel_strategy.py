@@ -282,12 +282,12 @@ def check_symbol(symbol: str, pos_state: dict) -> dict:
         if has_open_options(symbol):
             log.warning("%s: State says idle but open options found in Alpaca — skipping to avoid duplicates.", symbol)
             return pos_state
-        # Sentiment filter: skip if market sentiment is clearly bearish
-        sent_ok, sent_score, sent_label = sentiment_ok(symbol)
-        if not sent_ok:
-            log.info("%s: Skipping new position — %s sentiment (score=%.3f)", symbol, sent_label, sent_score)
-            return pos_state
-        log.info("%s: Sentiment OK — %s (%.3f)", symbol, sent_label, sent_score)
+        # Sentiment scan — advisory only, never blocks a trade
+        try:
+            sent_ok, sent_score, sent_label = sentiment_ok(symbol)
+            log.info("%s: Sentiment — %s (%.3f)", symbol, sent_label, sent_score)
+        except Exception as e:
+            log.debug("%s: Sentiment scan failed (non-critical): %s", symbol, e)
         return start_put_stage(symbol, pos_state)
     if stage == "put":
         return check_put_stage(symbol, pos_state)
