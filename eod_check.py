@@ -59,17 +59,30 @@ def notify(subject, body):
 
 
 def close_position(symbol, qty=1):
-    """Close an option position (buy to close if short, sell to close if long)."""
+    """Close an option position (buy to close if short, sell to close if long).
+    Uses GTC so the order executes at next market open if placed after hours."""
     try:
         pos = get(f"/positions/{symbol}")
         pos_qty = float(pos.get("qty", 0))
         side = "buy" if pos_qty < 0 else "sell"
         close_qty = str(abs(int(pos_qty)))
+
+        # Use GTC so after-hours close orders execute at next market open
+        from datetime import datetime
+        import pytz
+        now_et = datetime.now(pytz.timezone("America/New_York"))
+        market_open = now_et.replace(hour=9, minute=30, second=0, microsecond=0)
+        market_close = now_et.replace(hour=16, minute=0, second=0, microsecond=0)
+        in_hours = market_open <= now_et <= market_close and now_et.weekday() < 5
+        tif = "day" if in_hours else "gtc"
+
         order = post("/orders", {
             "symbol": symbol, "qty": close_qty,
-            "side": side, "type": "market", "time_in_force": "day",
+            "side": side, "type": "market", "time_in_force": tif,
         })
-        log.info("Closed %s (qty=%s, side=%s) | order=%s", symbol, close_qty, side, order.get("id"))
+        label = "Closed" if in_hours else "Queued GTC close for"
+        log.info("%s %s (qty=%s, side=%s, tif=%s) | order=%s",
+                 label, symbol, close_qty, side, tif, order.get("id"))
         return True
     except Exception as e:
         log.error("Failed to close %s: %s", symbol, e)
