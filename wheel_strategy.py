@@ -33,6 +33,7 @@ import logging
 from datetime import datetime, date, timedelta
 import requests
 from notify import send_alert
+from sentiment import sentiment_ok, sentiment_label
 
 # ── Credentials ───────────────────────────────────────────────────────────────
 API_KEY    = os.environ.get("ALPACA_API_KEY",    "PKOJBFBMA27BICHZOKR2TGV4M5")
@@ -281,6 +282,12 @@ def check_symbol(symbol: str, pos_state: dict) -> dict:
         if has_open_options(symbol):
             log.warning("%s: State says idle but open options found in Alpaca — skipping to avoid duplicates.", symbol)
             return pos_state
+        # Sentiment filter: skip if market sentiment is clearly bearish
+        sent_ok, sent_score, sent_label = sentiment_ok(symbol)
+        if not sent_ok:
+            log.info("%s: Skipping new position — %s sentiment (score=%.3f)", symbol, sent_label, sent_score)
+            return pos_state
+        log.info("%s: Sentiment OK — %s (%.3f)", symbol, sent_label, sent_score)
         return start_put_stage(symbol, pos_state)
     if stage == "put":
         return check_put_stage(symbol, pos_state)

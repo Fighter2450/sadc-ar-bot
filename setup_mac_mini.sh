@@ -52,7 +52,7 @@ COPY_DIR="$INSTALL_DIR"
 
 # ── Step 4: Install Python dependencies ──────────────────────────────────────
 echo "[4/7] Installing Python packages..."
-pip3 install requests yfinance alpaca-py python-dotenv schedule pytz beautifulsoup4
+pip3 install requests yfinance alpaca-py python-dotenv schedule pytz beautifulsoup4 lxml vaderSentiment
 
 # ── Step 5: Set up credentials ────────────────────────────────────────────────
 echo "[5/7] Setting up credentials..."

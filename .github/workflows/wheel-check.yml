@@ -28,7 +28,7 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
-        run: pip install requests yfinance
+        run: pip install requests yfinance beautifulsoup4 lxml vaderSentiment
 
       - name: Restore wheel state
         run: |
