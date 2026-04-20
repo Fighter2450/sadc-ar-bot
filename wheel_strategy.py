@@ -641,11 +641,55 @@ def cmd_start(symbol: str):
     save_state(state)
 
 
+def close_duplicate_options():
+    """During market hours: find and close extra short puts for any symbol that has more than one.
+    Options only support 'day' orders, so this must run during market hours (9:30–4:00 PM ET)."""
+    try:
+        positions = api_get("/positions")
+    except Exception as e:
+        log.warning("close_duplicate_options: failed to fetch positions: %s", e)
+        return
+
+    # Group option positions by underlying symbol
+    by_symbol = {}
+    for p in positions:
+        sym = p.get("symbol", "")
+        for underlying in DEFAULT_SYMBOLS:
+            if sym.startswith(underlying) and len(sym) > len(underlying) + 6:
+                by_symbol.setdefault(underlying, []).append(p)
+                break
+
+    for underlying, opts in by_symbol.items():
+        shorts = sorted(
+            [o for o in opts if float(o.get("qty", 0)) < 0],
+            key=lambda o: float(o.get("unrealized_pl", 0)),
+            reverse=True,  # keep most profitable
+        )
+        if len(shorts) <= 1:
+            continue
+        log.warning("%s: %d duplicate short puts found — closing extras", underlying, len(shorts))
+        for extra in shorts[1:]:
+            contract = extra["symbol"]
+            qty = str(abs(int(float(extra.get("qty", 1)))))
+            try:
+                order = api_post("/orders", {
+                    "symbol": contract, "qty": qty,
+                    "side": "buy", "type": "market", "time_in_force": "day",
+                })
+                log.info("Closed duplicate %s (qty=%s) | order=%s", contract, qty, order.get("id"))
+                send_alert(f"Duplicate Closed", f"Closed extra short put {contract} (qty={qty})")
+            except Exception as e:
+                log.error("Failed to close duplicate %s: %s", contract, e)
+
+
 def cmd_check():
     if not is_market_hours():
         log.info("Market is closed — skipping check.")
         return
     state = load_state()
+
+    # Close any duplicate short puts first (must happen during market hours)
+    close_duplicate_options()
 
     # Auto-register any default symbols not yet in state
     for sym in DEFAULT_SYMBOLS:
