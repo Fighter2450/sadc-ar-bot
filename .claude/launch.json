@@ -31,5 +31,12 @@
       "runtimeArgs": ["pedantic-tharp/main_live.py"],
       "port": 0
     }
+  ,
+    {
+      "name": "Income Chart",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-m", "http.server", "8765", "--directory", "C:/Users/Rocco Chenet/Cluade trading"],
+      "port": 8765
+    }
   ]
 }
