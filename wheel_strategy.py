@@ -146,18 +146,19 @@ def get_stock_position(symbol: str):
 
 def has_open_options(symbol: str) -> bool:
     """Check Alpaca positions directly — returns True if any open option for this symbol exists.
-    Option symbols are always longer than the ticker (e.g. NVDA260422P00190000 vs NVDA)."""
+    Option symbols are always longer than the ticker (e.g. NVDA260422P00190000 vs NVDA).
+    FAIL-SAFE: returns True on API error to prevent accidental duplicate opens."""
     try:
         positions = api_get("/positions")
         for p in positions:
             sym = p.get("symbol", "")
-            # Option symbols start with ticker and are much longer (ticker + date + type + strike)
             if sym.startswith(symbol) and len(sym) > len(symbol) + 6:
                 log.info("%s: Found open option %s — skipping new position.", symbol, sym)
                 return True
+        return False
     except Exception as e:
-        log.warning("%s: has_open_options check failed: %s", symbol, e)
-    return False
+        log.warning("%s: has_open_options check failed — assuming YES to be safe: %s", symbol, e)
+        return True  # FAIL-SAFE: block trade rather than risk a duplicate
 
 def get_option_quote(contract_symbol: str):
     try:
@@ -642,8 +643,16 @@ def cmd_start(symbol: str):
 
 
 def close_duplicate_options():
-    """During market hours: find and close extra short puts for any symbol that has more than one.
-    Options only support 'day' orders, so this must run during market hours (9:30–4:00 PM ET)."""
+    """During market hours: clean up messy option positions per symbol.
+
+    For each underlying we expect at most:
+      - 1 short put (negative qty)  — the position we sold for premium
+      - 1 long put  (positive qty)  — the spread hedge leg
+
+    Anything beyond that is a duplicate we close immediately.
+    Orphaned long puts (long with no matching short) are also closed.
+    Options only support 'day' orders so this MUST run during market hours.
+    """
     try:
         positions = api_get("/positions")
     except Exception as e:
@@ -663,23 +672,59 @@ def close_duplicate_options():
         shorts = sorted(
             [o for o in opts if float(o.get("qty", 0)) < 0],
             key=lambda o: float(o.get("unrealized_pl", 0)),
-            reverse=True,  # keep most profitable
+            reverse=True,  # keep most profitable short
         )
-        if len(shorts) <= 1:
-            continue
-        log.warning("%s: %d duplicate short puts found — closing extras", underlying, len(shorts))
-        for extra in shorts[1:]:
-            contract = extra["symbol"]
-            qty = str(abs(int(float(extra.get("qty", 1)))))
-            try:
-                order = api_post("/orders", {
-                    "symbol": contract, "qty": qty,
-                    "side": "buy", "type": "market", "time_in_force": "day",
-                })
-                log.info("Closed duplicate %s (qty=%s) | order=%s", contract, qty, order.get("id"))
-                send_alert(f"Duplicate Closed", f"Closed extra short put {contract} (qty={qty})")
-            except Exception as e:
-                log.error("Failed to close duplicate %s: %s", contract, e)
+        longs = sorted(
+            [o for o in opts if float(o.get("qty", 0)) > 0],
+            key=lambda o: float(o.get("unrealized_pl", 0)),
+            reverse=False,  # keep least-losing long (closest to the short strike)
+        )
+
+        # ── Close extra short puts (keep only the best one) ──────────────────
+        if len(shorts) > 1:
+            log.warning("%s: %d duplicate short puts — closing %d extras",
+                        underlying, len(shorts), len(shorts) - 1)
+            for extra in shorts[1:]:
+                contract = extra["symbol"]
+                qty = str(abs(int(float(extra.get("qty", 1)))))
+                try:
+                    order = api_post("/orders", {
+                        "symbol": contract, "qty": qty,
+                        "side": "buy", "type": "market", "time_in_force": "day",
+                    })
+                    log.info("Closed duplicate short %s (qty=%s) | order=%s",
+                             contract, qty, order.get("id"))
+                    send_alert("Duplicate Closed",
+                               f"Closed extra short put {contract} (qty={qty})")
+                except Exception as e:
+                    log.error("Failed to close duplicate short %s: %s", contract, e)
+
+        # ── Close orphaned / extra long puts ─────────────────────────────────
+        # If no short exists → all longs are orphaned, close them all
+        # If 1 short exists → keep 1 long (the hedge), close the rest
+        max_longs = 1 if shorts else 0
+        if len(longs) > max_longs:
+            extras = longs[max_longs:]  # longs beyond what we need
+            if not shorts:
+                log.warning("%s: %d orphaned long put(s) with no short — closing all",
+                            underlying, len(longs))
+            else:
+                log.warning("%s: %d excess long put(s) (expected 1 hedge) — closing %d",
+                            underlying, len(longs), len(extras))
+            for extra in extras:
+                contract = extra["symbol"]
+                qty = str(abs(int(float(extra.get("qty", 1)))))
+                try:
+                    order = api_post("/orders", {
+                        "symbol": contract, "qty": qty,
+                        "side": "sell", "type": "market", "time_in_force": "day",
+                    })
+                    log.info("Closed orphaned long %s (qty=%s) | order=%s",
+                             contract, qty, order.get("id"))
+                    send_alert("Orphan Cleaned",
+                               f"Closed orphaned long put {contract} (qty={qty})")
+                except Exception as e:
+                    log.error("Failed to close orphaned long %s: %s", contract, e)
 
 
 def cmd_check():
