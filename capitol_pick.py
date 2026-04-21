@@ -25,6 +25,10 @@ import requests
 from collections import Counter
 from datetime import date, timedelta, datetime
 
+# Add parent dir to path for notify module
+sys.path.insert(0, os.path.dirname(__file__))
+from notify import send_alert
+
 # Add pedantic-tharp to path for scraper
 SCRAPER_PATH = os.path.join(os.path.dirname(__file__), "pedantic-tharp")
 sys.path.insert(0, SCRAPER_PATH)
@@ -341,6 +345,20 @@ def run():
                          c["iv"] * 100, f"{c['rsi']:.1f}" if c["rsi"] else "N/A",
                          c["sector"], marker)
             symbol = candidates[0]["symbol"]
+
+    # Send ntfy notification with the pick
+    if candidates:
+        pick = candidates[0]
+        msg = (
+            f"This week's pick: {pick['symbol']}\n"
+            f"Score: {pick['score']}/110\n"
+            f"Price: ${pick['price']:.2f}  IV: {pick['iv']:.0%}  RSI: {pick['rsi']:.1f if pick['rsi'] else 'N/A'}\n"
+            f"Sector: {pick['sector']}\n"
+            f"Starting wheel strategy now."
+        )
+        send_alert("🏛 Capitol Trades Pick", msg)
+    else:
+        send_alert("🏛 Capitol Trades Pick", f"No candidates passed filters — falling back to {symbol}")
 
     log.info("\nStarting wheel on: %s", symbol)
     sys.path.insert(0, os.path.dirname(__file__))
