@@ -72,6 +72,7 @@ POLITICIANS = [
     ("C001075", "Bill Cassidy"),
     ("B001257", "Gus Bilirakis"),
     ("M001150", "Kevin McCarthy"),
+    ("F000479", "John Fetterman"),
 ]
 
 # ── Data helpers ───────────────────────────────────────────────────────────────
