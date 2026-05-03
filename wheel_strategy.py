@@ -67,9 +67,10 @@ OTM_CALL_PCT        = 0.10  # calls always ~10% above cost basis
 EARLY_CLOSE_PCT      = 0.50  # close at 50% profit
 STOP_LOSS_MULTIPLIER = 2.5   # Close put if worth 2.5x what we sold it for (cut losses)
 EARNINGS_WINDOW     = 21    # skip if earnings within 21 days (covers weekly + 3-week contracts)
+MIN_PREMIUM          = 50    # minimum $50 net premium to bother opening a position
 
 # Spread parameters — buy a put 5% below the sold put to cap downside
-USE_SPREADS         = True  # use bull put spreads instead of naked puts
+USE_SPREADS         = False  # disabled — naked puts only, eliminates orphaned long leg problem
 SPREAD_WIDTH_PCT    = 0.05  # buy put 5% below sold put strike
 
 # Strangle parameters — sell call + put simultaneously when stock is range-bound
@@ -349,6 +350,16 @@ def start_put_stage(symbol: str, pos_state: dict) -> dict:
         return pos_state
 
     put_strike = float(put_contract["strike_price"])
+
+    # Minimum premium check — skip if the contract won't pay enough to be worth it
+    estimated_premium = get_option_quote(put_contract["symbol"])
+    if estimated_premium is not None:
+        estimated_dollar = round(estimated_premium * 100, 2)
+        if estimated_dollar < MIN_PREMIUM:
+            log.info("%s: Premium too low ($%.2f < $%.2f minimum) — skipping.",
+                     symbol, estimated_dollar, MIN_PREMIUM)
+            return pos_state
+        log.info("%s: Estimated premium $%.2f — above minimum, proceeding.", symbol, estimated_dollar)
 
     # ── Bull put spread: buy a lower put to reduce capital requirement ────────
     long_put_contract = None
