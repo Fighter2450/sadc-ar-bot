@@ -192,18 +192,18 @@ def run():
                 else:
                     issues_manual.append(f"Failed to close duplicate {sym} — close manually")
 
-    # 2. Close high-profit shorts that the bot missed (>70% profit)
+    # 2. Flag high-profit shorts that the bot missed (>70% profit)
+    # NOTE: Do NOT try to close — options market is already closed at 4:05 PM.
+    # The 15-min wheel bot handles early closes during market hours.
+    # Just alert so the user knows to watch it tomorrow morning.
     for p in option_positions:
         qty    = float(p.get("qty", 0))
         pl_pct = float(p.get("unrealized_plpc", 0)) * 100
         if qty < 0 and pl_pct > 70:
-            issue = f"{p['symbol']}: {pl_pct:.0f}% profit — bot missed 50% close"
+            issue = f"{p['symbol']}: {pl_pct:.0f}% profit — wheel bot will close at open tomorrow"
             issues_found.append(issue)
-            log.warning(issue)
-            if close_position(p["symbol"]):
-                issues_fixed.append(f"Closed {p['symbol']} at {pl_pct:.0f}% profit")
-            else:
-                issues_manual.append(f"Manually close {p['symbol']} — {pl_pct:.0f}% profit")
+            log.info(issue)
+            # Just notify — no close attempt (options can't trade after 4 PM)
 
     # 3. Fix wheel state to match actual positions
     state = {}
