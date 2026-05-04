@@ -1,0 +1,9 @@
+[build]
+builder = "nixpacks"
+
+[deploy]
+startCommand = "pip install -r website_bot/requirements.txt && python website_bot/admin/server.py"
+restartPolicyType = "always"
+
+[environments.production.variables]
+PORT = "5050"

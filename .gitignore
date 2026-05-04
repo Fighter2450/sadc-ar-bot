@@ -1,7 +1,13 @@
 *.log
-*.env
+.env
 .env.live
+*.env
 __pycache__/
 *.pyc
 wheel_state.json
 live_state.json
+
+# Website bot — never commit database or generated previews
+website_bot/tracker.db
+website_bot/preview_*.html
+website_bot/admin/__pycache__/
