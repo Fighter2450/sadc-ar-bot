@@ -2,9 +2,11 @@
 Persistent memory layer for NEXUS — conversation history + key/value store.
 """
 import os
+from pathlib import Path
 import aiosqlite
 
-DB_PATH = os.environ.get("NEXUS_DB", "/tmp/nexus.db")
+# Default: nexus/nexus.db — works on Windows and Linux
+DB_PATH = os.environ.get("NEXUS_DB", str(Path(__file__).parent / "nexus.db"))
 
 
 async def init_db() -> None:
