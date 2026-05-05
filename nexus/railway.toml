@@ -1,0 +1,6 @@
+[build]
+builder = "nixpacks"
+
+[deploy]
+startCommand = "pip install -r nexus/requirements.txt && uvicorn nexus.main:app --host 0.0.0.0 --port $PORT"
+restartPolicyType = "always"

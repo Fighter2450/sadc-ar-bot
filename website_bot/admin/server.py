@@ -536,3 +536,89 @@ if __name__ == "__main__":
     print("  Bot will auto-run in 5 seconds...")
     print("="*50 + "\n")
     app.run(host="0.0.0.0", port=port, debug=False)
+
+
+# ── NEXUS API routes ──────────────────────────────────────────────
+# Called by the NEXUS hub; protected by shared secret header.
+
+def _nexus_auth():
+    """Return True if the request carries a valid NEXUS secret."""
+    expected = os.environ.get("NEXUS_SECRET", "nexus-dev-secret")
+    return request.headers.get("X-Nexus-Secret") == expected
+
+
+@app.route("/nexus/scheduler")
+def nexus_scheduler():
+    if not _nexus_auth():
+        return jsonify({"error": "unauthorized"}), 401
+    return jsonify({
+        "running":          scheduler_state["running"],
+        "enabled":          scheduler_state["enabled"],
+        "current_city":     scheduler_state["current_city"],
+        "current_category": scheduler_state["current_category"],
+        "last_run":         scheduler_state["last_run"],
+        "next_run":         scheduler_state["next_run"],
+        "log":              scheduler_state["log"][:10],
+    })
+
+
+@app.route("/nexus/scheduler/toggle", methods=["POST"])
+def nexus_toggle():
+    if not _nexus_auth():
+        return jsonify({"error": "unauthorized"}), 401
+    data = request.json or {}
+    scheduler_state["enabled"] = bool(data.get("enabled", not scheduler_state["enabled"]))
+    log(f"[NEXUS] Scheduler {'enabled' if scheduler_state['enabled'] else 'paused'}")
+    return jsonify({"enabled": scheduler_state["enabled"]})
+
+
+@app.route("/nexus/trigger", methods=["POST"])
+def nexus_trigger():
+    if not _nexus_auth():
+        return jsonify({"error": "unauthorized"}), 401
+    data = request.json or {}
+    city     = data.get("city", "")
+    category = data.get("category", "restaurant")
+    if not city:
+        return jsonify({"error": "city required"}), 400
+    if scheduler_state["running"]:
+        return jsonify({"error": "scheduler already running"}), 409
+
+    def _run():
+        scheduler_state["running"] = True
+        scheduler_state["current_city"] = city
+        scheduler_state["current_category"] = category
+        log(f"[NEXUS] Triggered run: {city} / {category}")
+        try:
+            result = subprocess.run(
+                [sys.executable, BOT_MAIN, "--city", city, "--type", category, "--limit", str(MAX_PER_SEARCH)],
+                cwd=os.path.join(os.path.dirname(__file__), ".."),
+                capture_output=True, text=True, timeout=600,
+            )
+            found = result.stdout.count("[found]")
+            sent  = result.stdout.count("[email] Sent!")
+            log(f"[NEXUS] Done: {found} found, {sent} emailed")
+        except Exception as e:
+            log(f"[NEXUS] Error: {e}")
+        finally:
+            scheduler_state["running"] = False
+            scheduler_state["current_city"] = None
+
+    threading.Thread(target=_run, daemon=True).start()
+    return jsonify({"ok": True, "city": city, "category": category})
+
+
+@app.route("/nexus/recent-sites")
+def nexus_recent_sites():
+    if not _nexus_auth():
+        return jsonify({"error": "unauthorized"}), 401
+    limit = int(request.args.get("limit", 10))
+    con = get_db()
+    if not con:
+        return jsonify([])
+    rows = con.execute(
+        "SELECT name, city, category, preview_url, status, created_at FROM businesses ORDER BY created_at DESC LIMIT ?",
+        (limit,),
+    ).fetchall()
+    con.close()
+    return jsonify([dict(r) for r in rows])
