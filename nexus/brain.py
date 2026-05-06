@@ -5,6 +5,7 @@ Dispatches to trading bot, website bot, and HiLo glasses.
 import json
 import logging
 import os
+import re
 from typing import Any
 
 import anthropic
@@ -26,7 +27,18 @@ Your personality: direct, intelligent, concise. No filler words. If asked to do 
 If a system is offline, say so plainly and continue with what you can access.
 
 Always use tools to get live data before answering questions about system status.
-After executing a command, confirm what was done and what the current state is."""
+After executing a command, confirm what was done and what the current state is.
+
+VISUALS & 3D MODELS: You HAVE the ability to render visuals and 3D models through the show_visual tool. This is NOT image generation — it is a built-in geometric renderer. You MUST use it whenever asked. Never say you "can't" make visuals or models.
+
+CRITICAL: When the user asks for ANY 3D model (water bottle, car, robot, building, planet, anything) — call show_visual with type "model_3d". Compose the object from geometric primitives:
+- Built-in shapes: cube/box, sphere, cylinder, cone, pyramid, torus, ring, plane
+- Each shape: {shape, color, label?, x, y, z, scale, w, h, d, radius, height, segments}
+- x/y/z offsets stack parts into a scene. sy stretches vertically, sx/sz for width/depth.
+- Example water bottle: cylinder for body (tall, narrow), cylinder for neck (smaller radius), torus for cap ring
+- Be creative and detailed — use 4-8 parts per model, vary colors per part, add labels
+
+Other visual types: "blueprint" for 2D diagrams/floorplans (normalized 0–1 coords), "bar_chart"/"line_chart"/"donut_chart"/"data_grid" for data."""
 
 TOOLS: list[dict] = [
     {
@@ -128,12 +140,49 @@ TOOLS: list[dict] = [
             "required": ["query"],
         },
     },
+    {
+        "name": "show_visual",
+        "description": "Render a NEXUS-style visualization on the dashboard. Use whenever the user asks to see a chart, graph, breakdown, diagram, or any visual representation of data.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "type": {
+                    "type": "string",
+                    "enum": ["bar_chart", "line_chart", "donut_chart", "data_grid", "blueprint", "model_3d"],
+                    "description": "bar_chart: horizontal bars. line_chart: time-series line. donut_chart: proportional rings. data_grid: key/value table. blueprint: freeform diagram/floor plan/layout using drawing commands. model_3d: interactive 3D wireframe model with auto-rotation and drag-to-rotate.",
+                },
+                "title": {"type": "string", "description": "Display title in ALL CAPS"},
+                "subtitle": {"type": "string", "description": "Optional subtitle or description"},
+                "data": {
+                    "type": "array",
+                    "description": "Data points. bar_chart/donut_chart: [{label, value, color?}]. line_chart: [{label, values:[...], color?}]. data_grid: [{key, value, status?}] where status is 'positive','negative','neutral', or 'highlight'. blueprint: array of drawing commands [{op, ...}] where op is one of: 'rect' (x,y,w,h,label?,color?), 'line' (x1,y1,x2,y2,color?), 'circle' (x,y,r,label?,color?), 'text' (x,y,text,size?,color?), 'arrow' (x1,y1,x2,y2,label?,color?). All coordinates normalized 0.0–1.0. model_3d: array of mesh parts — each part is either a built-in shape {shape:'cube'|'sphere'|'cylinder'|'cone'|'pyramid'|'torus'|'ring'|'plane', color?, label?, x?,y?,z?, scale?, w?,h?,d?, radius?, height?, segments?} or custom geometry {vertices:[[x,y,z],...], edges:[[i,j],...], faces:[[i,j,k,...],...], color?, label?, x?,y?,z?, scale?}. Coordinates are in world units (roughly -1 to 1 for normal scale).",
+                },
+            },
+            "required": ["type", "title", "data"],
+        },
+    },
 ]
+
+
+# Shared visual state — set by show_visual tool, polled by /api/visual
+current_visual: dict | None = None
+
+_VISUAL_RE = re.compile(
+    r'\b(3d\s*(model|render|object|shape|view|scene|design)|'
+    r'draw|visualize|visualise|diagram|blueprint|floor\s*plan|'
+    r'(show|make|create|build|render|generate)\s+(me\s+)?(a\s+|an\s+)?'
+    r'(model|diagram|chart|graph|visual|blueprint|3d))\b',
+    re.IGNORECASE,
+)
+
+def _force_visual(message: str) -> bool:
+    return bool(_VISUAL_RE.search(message))
 
 
 class Brain:
     def __init__(self, hilo: HiLoManager):
-        self.client = anthropic.AsyncAnthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
+        api_key = os.environ.get("ANTHROPIC_API_KEY")
+        self.client = anthropic.AsyncAnthropic(api_key=api_key) if api_key else anthropic.AsyncAnthropic()
         self.hilo = hilo
 
     async def _execute_tool(self, name: str, inputs: dict[str, Any]) -> str:
@@ -165,6 +214,10 @@ class Brain:
                 results = await mem.search_memories(inputs["query"])
                 exact = await mem.get_memory(inputs["query"])
                 result = {"exact": exact, "matches": results}
+            elif name == "show_visual":
+                global current_visual
+                current_visual = inputs
+                result = {"rendered": True, "type": inputs.get("type"), "title": inputs.get("title")}
             else:
                 result = {"error": f"Unknown tool: {name}"}
         except Exception as e:
@@ -177,16 +230,24 @@ class Brain:
         await mem.add_message(session_id, "user", user_message)
 
         messages = history + [{"role": "user", "content": user_message}]
+        force_visual = _force_visual(user_message)
+        first_turn = True
 
         # Agentic loop — Claude may call multiple tools before responding
         while True:
-            response = await self.client.messages.create(
+            kwargs: dict = dict(
                 model="claude-sonnet-4-6",
                 max_tokens=2048,
                 system=SYSTEM_PROMPT,
                 tools=TOOLS,
                 messages=messages,
             )
+            # On the first turn of a visual request, force show_visual so the
+            # model cannot refuse with "I can't generate images/models."
+            if force_visual and first_turn:
+                kwargs["tool_choice"] = {"type": "tool", "name": "show_visual"}
+            first_turn = False
+            response = await self.client.messages.create(**kwargs)
 
             if response.stop_reason == "end_turn":
                 text = next(
