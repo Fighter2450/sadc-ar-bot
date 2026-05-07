@@ -1,0 +1,57 @@
+name: SADC AR Report - Daily 6 PM
+
+on:
+  schedule:
+    - cron: "0 22 * * 1-5"
+  workflow_dispatch:
+
+jobs:
+  run-ar-bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install Google Chrome
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y google-chrome-stable
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Create .env
+        run: |
+          cat > .env << EOF
+          ALLEGIANCE_URL=${{ secrets.ALLEGIANCE_URL }}
+          ALLEGIANCE_ACCOUNT=${{ secrets.ALLEGIANCE_ACCOUNT }}
+          ALLEGIANCE_USERNAME=${{ secrets.ALLEGIANCE_USERNAME }}
+          ALLEGIANCE_PASSWORD=${{ secrets.ALLEGIANCE_PASSWORD }}
+          CHARGE_CODES=E0486,K1027
+          NTFY_TOPIC=${{ secrets.NTFY_TOPIC }}
+          NTFY_URL=https://ntfy.sh
+          EOF
+
+      - name: Run AR Bot
+        env:
+          CI: "true"
+        run: python main.py --print-only
+
+      - name: Upload report artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ar-report-${{ github.run_id }}
+          path: |
+            ar_report_*.html
+            invoices/*.pdf
+            charge_data.csv
+          retention-days: 30
