@@ -70,7 +70,7 @@ EARNINGS_WINDOW     = 21    # skip if earnings within 21 days (covers weekly + 3
 MIN_PREMIUM          = 50    # minimum $50 net premium to bother opening a position
 
 # Spread parameters — buy a put 5% below the sold put to cap downside
-USE_SPREADS         = False  # disabled — naked puts only, eliminates orphaned long leg problem
+USE_SPREADS         = True   # bull put spreads — lower collateral per position, orphan bug already fixed
 SPREAD_WIDTH_PCT    = 0.05  # buy put 5% below sold put strike
 
 # Strangle parameters — sell call + put simultaneously when stock is range-bound
